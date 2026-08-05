@@ -11,6 +11,7 @@ class HealthResponse(BaseModel):
     model_config = ConfigDict(strict=True)
 
     status: Literal["healthy"]
+    database: Literal["connected", "disconnected"]
     service: str
     version: str
     environment: str

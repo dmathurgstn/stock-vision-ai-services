@@ -26,6 +26,13 @@ class Settings(BaseSettings):
         default_factory=lambda: [AnyHttpUrl("http://localhost:4200")]
     )
     log_level: Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"] = "INFO"
+    database_url: str = (
+        "mysql+pymysql://root:your_password@localhost:3306/stock_vision_ai"
+    )
+    jwt_secret_key: str = Field(min_length=32)
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
 
     @field_validator("debug", mode="before")
     @classmethod
