@@ -22,7 +22,10 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
 
     def get_by_hash(self, token_hash: str) -> RefreshToken | None:
         return self.session.scalar(
-            select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+            select(RefreshToken)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+            .where(RefreshToken.token_hash == token_hash)
         )
 
     def revoke(self, token: RefreshToken, revoked_at: datetime) -> None:

@@ -23,7 +23,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.27,<1.0",
+    "mypy==1.15.0",
+    "types-passlib==1.7.7.20260211",
+    "httpx2==2.18.2",
+    "coverage==7.18.0",
+    "starlette==1.3.1",
     "pytest>=8.3,<10.0",
     "ruff>=0.8,<1.0",
 ]
@@ -32,8 +36,16 @@ dev = [
 packages = ["app"]
 
 [tool.pytest.ini_options]
-addopts = "-ra"
+addopts = "-ra -m 'not mysql'"
+markers = ["mysql: explicit isolated MySQL integration suite"]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 85
 
 [tool.ruff]
 target-version = "py312"
@@ -46,3 +58,6 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]

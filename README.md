@@ -20,14 +20,16 @@ cd .\stock-vision-ai-services
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-Copy-Item .env.example .env
+python -m pip install -c constraints-dev.txt -e ".[dev]"
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 The defaults allow the Angular development app at `http://localhost:4200`.
 Environment values in `.env` can replace them for other environments.
 
 Generate a unique JWT signing secret of at least 32 bytes for every environment.
+The example key triggers an ephemeral development key. Restarting invalidates
+local tokens and workers cannot share them. Other environments reject the example.
 Never commit the value:
 
 ```powershell
@@ -81,18 +83,18 @@ alembic upgrade head
 ## Development server
 
 ```powershell
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.main:app --reload --no-proxy-headers --no-access-log --host 127.0.0.1 --port 8001
 ```
 
 Available URLs:
 
-- Health: `http://localhost:8000/api/v1/health`
-- Register: `POST http://localhost:8000/api/v1/auth/register`
-- Login: `POST http://localhost:8000/api/v1/auth/login`
-- Current user: `GET http://localhost:8000/api/v1/users/me`
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-- OpenAPI document: `http://localhost:8000/openapi.json`
+- Health: `http://localhost:8001/api/v1/health`
+- Register: `POST http://localhost:8001/api/v1/auth/register`
+- Login: `POST http://localhost:8001/api/v1/auth/login`
+- Current user: `GET http://localhost:8001/api/v1/users/me`
+- Swagger UI: `http://localhost:8001/docs`
+- ReDoc: `http://localhost:8001/redoc`
+- OpenAPI document: `http://localhost:8001/openapi.json`
 
 ## Quality checks
 
@@ -111,7 +113,7 @@ ruff format .
 ## Authentication
 
 Registration requires a unique email and username plus a password of 12 to 72
-characters containing uppercase, lowercase, numeric, and special characters. New
+characters (at most 72 UTF-8 bytes, exact whitespace) containing uppercase, lowercase, numeric, and special characters. New
 accounts receive the `USER` role automatically.
 
 ```http
@@ -194,6 +196,8 @@ app/
     v1/endpoints/      # Version 1 endpoint implementations
   core/                # Settings, logging, and exception handling
   db/                  # SQLAlchemy engine, sessions, and model metadata
+  models/              # SQLAlchemy entities and associations
+  services/            # Authentication workflows and transaction boundaries
   repositories/        # Typed repository foundation
   schemas/             # Typed API models
   main.py              # FastAPI application entry point
@@ -201,10 +205,61 @@ alembic/                # Database migration environment and revisions
 tests/                 # Isolated API tests
 ```
 
-## Sprint 12 scope
+## Stabilization and operation
 
-This sprint adds JWT authentication, bcrypt password hashing, user and role models,
-refresh-token rotation and revocation, protected routes, and authentication tests.
+See [Sprint 13A closure](docs/SPRINT_13A_CLOSURE.md) and the
+[Angular authentication guide](docs/ANGULAR_AUTH_INTEGRATION.md).
 
-Portfolios, watchlists, stock and market APIs, Redis, background jobs, AI
-integrations, Docker, and frontend changes are intentionally out of scope.
+See the [API guide](docs/API_DOCUMENTATION.md), [tracker](docs/SPRINT_TRACKER.md)
+and [roadmap](docs/PROJECT_ROADMAP.md). FastAPI routes inject a SQLAlchemy
+session and delegate to services. Repositories encapsulate queries. Pydantic
+validates contracts and settings. Use InnoDB for transactional row locks.
+Refresh and logout lock the indexed token digest until commit or rollback.
+Access tokens expire independently of logout.
+
+Set FRONTEND_ORIGINS, CORS_METHODS and CORS_HEADERS as JSON arrays in the
+environment (see .env.example). Use exact origins. Keep CORS_CREDENTIALS=false
+unless browser credentials are required. LOG_LEVEL defaults to INFO. The
+request log contains the correlation UUID, method, route template or unmatched
+marker, status, elapsed milliseconds and outcome. Failures log at WARNING.
+Keep raw URL and header logging disabled upstream. Use trusted proxy settings
+only behind an explicitly trusted gateway.
+
+## Verification on Python 3.12
+
+```powershell
+python -m pip check
+python -m mypy app tests alembic
+python -m pytest -v -p no:cacheprovider
+python -m coverage run -m pytest -p no:cacheprovider
+python -m coverage report
+python -m coverage html
+ruff check app tests alembic
+ruff format --check app tests alembic
+```
+
+Coverage measures app with an 85% line threshold. Open htmlcov/index.html.
+Generated reports are ignored. Windows development constraints record the
+tested versions. Starlette 1.3.1 prefers httpx2 (tested with 2.18.2) for
+TestClient. Passlib 1.7.4 can still warn when reading bcrypt 4.3.0 metadata.
+Existing password hashes and verification remain supported.
+
+### Isolated MySQL suite
+
+Provision an independent local MySQL 8 instance with a dedicated empty
+stock_vision_ai_test schema. Grant sv_test rights only on that schema.
+Keep DATABASE_URL on the normal application configuration. Supply the test
+URL via a secret manager in the current process, outside .env. Its format is
+`mysql+pymysql://sv_test:<encoded-password>@127.0.0.1:<port>/stock_vision_ai_test`.
+No URL options are allowed. Never point this at shared or production data.
+
+```powershell
+python -m pytest -v -m mysql -p no:cacheprovider
+```
+
+Missing configuration skips this suite. The fixture checks the target,
+runs Alembic upgrade head in a child process against the test URL, checks the
+revision, tests role assignment, uniqueness, rollback, concurrent rotation
+and revocation, then deletes only its generated test identity with cascades.
+The schema and seeded role remain. Use a separate instance for each parallel
+suite. The ordinary suite uses SQLite and mocks.

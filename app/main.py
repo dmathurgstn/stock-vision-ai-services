@@ -11,6 +11,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_config import configure_logging
+from app.core.middleware import RateLimiter, RequestAudit, RequestGuard
 from app.schemas.root import RootResponse
 
 settings = get_settings()
@@ -36,13 +37,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(RequestGuard)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[str(origin) for origin in settings.frontend_origins],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[str(origin).rstrip("/") for origin in settings.frontend_origins],
+    allow_credentials=settings.cors_credentials,
+    expose_headers=["X-Correlation-ID", "Retry-After"],
+    allow_methods=settings.cors_methods,
+    allow_headers=settings.cors_headers,
 )
+app.state.limiter = RateLimiter(settings)
+app.add_middleware(RequestAudit)
 register_exception_handlers(app)
 app.include_router(api_router, prefix=settings.api_v1_prefix)
 

@@ -23,7 +23,7 @@ class UserCreate(BaseModel):
     def validate_username(cls, value: str) -> str:
         """Allow stable URL- and login-friendly usernames."""
         value = value.strip()
-        if not USERNAME_PATTERN.fullmatch(value):
+        if len(value) < 3 or not USERNAME_PATTERN.fullmatch(value):
             raise ValueError(
                 "Username may contain only letters, numbers, dots, hyphens, "
                 "and underscores."
@@ -43,7 +43,7 @@ class UserCreate(BaseModel):
         missing = [message for match, message in requirements if match is None]
         if missing:
             raise ValueError(f"Password must contain {', '.join(missing)}.")
-        if len(value.encode("utf-8")) > 72:
+        if chr(0) in value or len(value.encode("utf-8")) > 72:
             raise ValueError("Password must not exceed 72 UTF-8 bytes.")
         return value
 

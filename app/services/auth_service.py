@@ -83,7 +83,7 @@ class AuthService:
             )
         except ValueError:
             password_matches = False
-        if not password_matches:
+        if user is None or not password_matches:
             raise self._invalid_credentials()
         self._ensure_active(user)
         return self._issue_tokens(user)
@@ -101,8 +101,12 @@ class AuthService:
         if expires_at <= now or stored.user.uuid != payload["sub"]:
             raise self._invalid_refresh_token()
         self._ensure_active(stored.user)
-        self.refresh_tokens.revoke(stored, now)
-        return self._issue_tokens(stored.user)
+        try:
+            self.refresh_tokens.revoke(stored, now)
+            return self._issue_tokens(stored.user)
+        except Exception:
+            self.session.rollback()
+            raise
 
     def logout(self, raw_token: str) -> None:
         """Revoke a valid refresh token."""
@@ -126,12 +130,14 @@ class AuthService:
                 expires_at=pair.refresh_expires_at,
             )
         )
-        self.session.commit()
-        return TokenResponse(
+        response = TokenResponse(
             access_token=pair.access_token,
             refresh_token=pair.refresh_token,
             expires_in=self.tokens.access_expires_in,
         )
+
+        self.session.commit()
+        return response
 
     def _decode_refresh(self, token: str) -> dict[str, object]:
         try:

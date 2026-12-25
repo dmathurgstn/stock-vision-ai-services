@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from fastapi import Depends, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ApplicationError
@@ -12,14 +12,17 @@ from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.services.token_service import TokenService, TokenValidationError
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+bearer = HTTPBearer(bearerFormat="JWT", auto_error=False)
 
 
 def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     session: Annotated[Session, Depends(get_db)],
 ) -> User:
     """Validate an access token and load its user."""
+    if not auth:
+        raise ApplicationError("INVALID_ACCESS_TOKEN", "Authentication required.", 401)
+    token = auth.credentials
     try:
         payload = TokenService().decode(token, "access")
     except TokenValidationError as exc:

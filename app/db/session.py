@@ -13,6 +13,7 @@ settings = get_settings()
 engine: Engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
+    hide_parameters=True,
 )
 
 SessionLocal: sessionmaker[Session] = sessionmaker(

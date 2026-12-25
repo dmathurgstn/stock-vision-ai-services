@@ -1,14 +1,13 @@
 """Application exception types and FastAPI handlers."""
 
-import logging
+from http import HTTPStatus
 
 from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
-
-from app.core.config import get_settings
-
-logger = logging.getLogger(__name__)
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
 
 
 class ErrorDetail(BaseModel):
@@ -26,6 +25,12 @@ class ErrorResponse(BaseModel):
     model_config = ConfigDict(strict=True)
 
     error: ErrorDetail
+    correlation_id: str
+
+
+def error_models(*codes: int) -> dict[int | str, dict[str, object]]:
+    """Describe the error envelope returned by the exception handlers."""
+    return {code: {"model": ErrorResponse} for code in codes}
 
 
 class ApplicationError(Exception):
@@ -43,29 +48,50 @@ class ApplicationError(Exception):
         self.status_code = status_code
 
 
-def _error_response(code: str, message: str, status_code: int) -> JSONResponse:
-    payload = ErrorResponse(error=ErrorDetail(code=code, message=message))
-    return JSONResponse(status_code=status_code, content=payload.model_dump())
-
-
-async def application_error_handler(_: Request, exc: ApplicationError) -> JSONResponse:
-    """Convert expected application failures to stable JSON responses."""
-    return _error_response(exc.code, exc.message, exc.status_code)
-
-
-async def internal_error_handler(_: Request, exc: Exception) -> JSONResponse:
-    """Log unexpected failures without leaking internals in production."""
-    logger.exception("Unhandled application error", exc_info=exc)
-    settings = get_settings()
-    message = str(exc) if settings.debug else "An unexpected error occurred."
-    return _error_response(
-        "INTERNAL_SERVER_ERROR",
-        message,
-        status.HTTP_500_INTERNAL_SERVER_ERROR,
+def error_response(
+    request: Request,
+    code: str,
+    message: str,
+    status_code: int,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    payload = ErrorResponse(
+        error=ErrorDetail(code=code, message=message),
+        correlation_id=request.state.correlation_id,
+    )
+    if status_code == 401:
+        headers = {"WWW-Authenticate": "Bearer"}
+    return JSONResponse(
+        status_code=status_code, content=payload.model_dump(), headers=headers
     )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Register foundational application error handlers."""
-    app.add_exception_handler(ApplicationError, application_error_handler)  # type: ignore[arg-type]
-    app.add_exception_handler(Exception, internal_error_handler)
+    @app.exception_handler(ApplicationError)
+    async def expected(request: Request, exc: ApplicationError) -> JSONResponse:
+        return error_response(request, exc.code, exc.message, exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return error_response(request, "VALIDATION_ERROR", "Invalid request data.", 422)
+
+    @app.exception_handler(HTTPException)
+    async def http(request: Request, exc: HTTPException) -> JSONResponse:
+        headers = {
+            k: v
+            for k, v in (exc.headers or {}).items()
+            if k.lower() in ("allow", "retry-after")
+        }
+        return error_response(
+            request,
+            "HTTP_ERROR",
+            HTTPStatus(exc.status_code).phrase,
+            exc.status_code,
+            headers,
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        return error_response(
+            request, "DATABASE_ERROR", "Database operation failed.", 500
+        )
